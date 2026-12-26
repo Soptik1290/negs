@@ -323,6 +323,9 @@ pub struct Preferences {
     pub sample_skin_indicator: bool,
     /// The Settings tab last shown (the Mac's `settingsTab`).
     pub settings_tab: String,
+    /// Interface language (`""` = follow system locale, `"en"`, `"cs"`).
+    #[serde(default)]
+    pub language: String,
     /// The batch dialog's File Name, its Custom text and If a File Exists,
     /// under the Mac's keys (`batch::Naming`, `batch::Existing`).
     pub batch_naming: String,
@@ -415,6 +418,7 @@ impl Default for Preferences {
             batch_existing: "number".into(),
             contact_sheet: negs_sheet::Options::default(),
             settings_tab: "Photographs".into(),
+            language: String::new(),
             welcome_seen: false,
         }
     }

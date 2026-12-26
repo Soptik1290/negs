@@ -21,6 +21,7 @@ pub mod film_cache_release;
 pub mod help;
 pub mod histogram;
 pub mod host;
+pub mod i18n;
 pub mod icc;
 pub mod inspector_view;
 pub mod json;

@@ -71,11 +71,17 @@ pub fn unfitting(state: &EditState) -> usize {
 /// The warning about them, under Prep's switch and in Retouch; empty
 /// without any.
 pub fn unfitting_words(state: &EditState) -> String {
-    let made = if crate::json::boolean(state.value(crate::state::LENS_CORRECTION)) { "off" } else { "on" };
+    let made = crate::i18n::tr(if crate::json::boolean(state.value(crate::state::LENS_CORRECTION)) { "off" } else { "on" });
     match unfitting(state) {
         0 => String::new(),
-        1 => format!("A repair was made with lens corrections {made} and may no longer cover its dust. Check it in Retouch."),
-        n => format!("{n} repairs were made with lens corrections {made} and may no longer cover their dust. Check them in Retouch."),
+        1 => crate::i18n::trf("A repair was made with lens corrections {made} and may no longer cover its dust. Check it in Retouch.", &[("made", made.as_ref())]),
+        n => crate::i18n::tr_plural_args(
+            n,
+            "A repair was made with lens corrections {made} and may no longer cover its dust. Check it in Retouch.",
+            "{n} repairs were made with lens corrections {made} and may no longer cover their dust. Check them in Retouch.",
+            "{n} repairs were made with lens corrections {made} and may no longer cover their dust. Check them in Retouch.[few]",
+            &[("made", made.as_ref())],
+        ),
     }
 }
 
