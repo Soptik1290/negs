@@ -5,6 +5,7 @@
 // approximates it.
 
 export const RAW_WB_PATH = "io.raw_white_balance";
+export const RAW_PROFILE_PATH = "io.raw_color_profile";
 
 // What a RAW develops differently at: the mode, and the temperature and tint
 // only while Custom uses them. Inactive custom values never re-develop.
@@ -13,6 +14,14 @@ export function wbKey(wb) {
   return mode === "custom" ? `custom:${Number(wb.temperature)}:${Number(wb.tint)}` : String(mode);
 }
 export const sameWb = (a, b) => wbKey(a) === wbKey(b);
+
+export function profileKey(p) {
+  const mode = p?.mode ?? "default";
+  if (mode === "natural") return `natural:${Number(p.natural_strength ?? 1)}:${Number(p.highlight_rolloff ?? 0)}`;
+  if (mode === "dcp") return `dcp:${p.dcp_name ?? ""}:${p.apply_look_table !== false}:${Boolean(p.apply_tone_curve)}`;
+  return "default";
+}
+export const sameProfile = (a, b) => profileKey(a) === profileKey(b);
 
 // Whether the loader read a photograph as camera RAW (spektrafilm-io's
 // InputColour JSON, `source`), not by its file name.

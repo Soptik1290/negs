@@ -69,7 +69,7 @@ pub struct LensCorrection {
     pub enabled: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RawDecodeOptions {
     pub white_balance: RawWhiteBalance,
     pub apply_orientation: bool,
@@ -84,6 +84,8 @@ pub struct RawDecodeOptions {
     /// whenever applying that matrix afterwards is proven bit-identical to a
     /// full decode. Defaults to `false`.
     pub defer_wb_adjustment: bool,
+    /// Optional RAW input colour profile (`Default`, `Natural`, or `Dcp`).
+    pub color_profile: crate::RawColorProfile,
 }
 
 impl Default for RawDecodeOptions {
@@ -94,6 +96,7 @@ impl Default for RawDecodeOptions {
             lens_correction: LensCorrection::default(),
             max_long_side: 0,
             defer_wb_adjustment: false,
+            color_profile: crate::RawColorProfile::default(),
         }
     }
 }
@@ -140,13 +143,14 @@ impl RawDecoder for RawlerDecoder {
     /// Applies the corrections in DNG opcodes and Sony and Fujifilm
     /// metadata ([`crate::lens`]).
     fn decode(&self, path: &Path, options: RawDecodeOptions) -> Result<RawImage> {
-        let raw = crate::load_raw_rawler_with_deferred(
+        let raw = crate::load_raw_rawler_with_profile(
             path,
             options.apply_orientation,
             options.white_balance,
             options.lens_correction,
             crate::Unpacker::Rawler,
             options.defer_wb_adjustment,
+            &options.color_profile,
         )?;
         Ok(RawImage {
             image: raw.image,
@@ -198,7 +202,7 @@ fn decode_compatible(
 ) -> Result<RawImage> {
     let mut failures = Vec::new();
     for decoder in decoders {
-        match decoder.decode(path, options) {
+        match decoder.decode(path, options.clone()) {
             Ok(raw) => return Ok(raw),
             Err(error) if error.is::<UnsupportedRaw>() => {
                 failures.push(format!("{}: {error:#}", decoder.name()));
@@ -216,7 +220,7 @@ fn decode_with_fallback(
     path: &Path,
     options: RawDecodeOptions,
 ) -> Result<DecodedRaw> {
-    match primary.decode(path, options) {
+    match primary.decode(path, options.clone()) {
         Ok(raw) => Ok(DecodedRaw::new(raw, primary)),
         Err(error) if error.is::<UnsupportedRaw>() => fallback
             .decode(path, options)
@@ -266,7 +270,7 @@ pub fn decode_raw(
         #[cfg(all(feature = "libraw", not(target_arch = "wasm32")))]
         {
             let unpacker = if preference == RawDecoderPreference::LibRaw { crate::Unpacker::LibRaw } else { crate::Unpacker::LibRawOnly };
-            let raw = crate::load_raw_rawler_with_deferred(path, options.apply_orientation, options.white_balance, options.lens_correction, unpacker, options.defer_wb_adjustment)?;
+            let raw = crate::load_raw_rawler_with_profile(path, options.apply_orientation, options.white_balance, options.lens_correction, unpacker, options.defer_wb_adjustment, &options.color_profile)?;
             let raw = RawImage { image: raw.image, reduced_from: None, lens_correction_supported: false, decoder_version: raw.libraw, wb_base: raw.wb_base };
             return Ok(DecodedRaw::new(raw, &RawlerDecoder));
         }

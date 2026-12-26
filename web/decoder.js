@@ -25,11 +25,13 @@ async function start(threads) {
 }
 
 // `whiteBalance`: io.raw_white_balance as JSON, which a RAW develops at.
+// `colorProfile`: io.raw_color_profile as JSON (optional).
+// `dcpName` / `dcpBytes`: optional in-memory `.dcp` profile bytes.
 // With `reference` ({ width, height, raw }: the photograph as decoded), it
 // makes Prep › Match camera/original brightness's reference instead: the
 // embedded camera preview for a RAW, or the file's own pixels for a JPEG,
 // PNG or TIFF.
-onmessage = async ({ data: { dispose, threads, bytes, maxDim, maxPixels, rawDevelop, whiteBalance, reference } }) => {
+onmessage = async ({ data: { dispose, threads, bytes, maxDim, maxPixels, rawDevelop, whiteBalance, colorProfile, dcpName, dcpBytes, reference } }) => {
   if (dispose) {
     pool.end(await wasm?.catch(() => null));
     return close();
@@ -39,6 +41,11 @@ onmessage = async ({ data: { dispose, threads, bytes, maxDim, maxPixels, rawDeve
   try {
     const module = await wasm;
     const t = performance.now();
+    if (dcpBytes && module.registerDcpProfile) {
+      module.registerDcpProfile(dcpName || "Custom DCP", dcpBytes);
+    } else if (module.clearDcpProfile) {
+      module.clearDcpProfile();
+    }
     if (reference) {
       const made = reference.raw
         ? module.cameraReference(bytes, reference.width, reference.height)
@@ -50,10 +57,10 @@ onmessage = async ({ data: { dispose, threads, bytes, maxDim, maxPixels, rawDeve
       // Use bounded banded Bayer develop automatically for >40 MP Bayer RAWs
       // unless ?rawDevelop=legacy is explicitly requested.
       const decoded = rawDevelop === "bounded" || rawDevelop === "force"
-        ? module.decodeBounded(bytes, maxDim, maxPixels, rawDevelop === "force", whiteBalance)
+        ? module.decodeBounded(bytes, maxDim, maxPixels, rawDevelop === "force", whiteBalance, colorProfile)
         : rawDevelop === "legacy"
-          ? module.decode(bytes, maxDim, maxPixels, whiteBalance)
-          : module.decodeAuto(bytes, maxDim, maxPixels, whiteBalance);
+          ? module.decode(bytes, maxDim, maxPixels, whiteBalance, colorProfile)
+          : module.decodeAuto(bytes, maxDim, maxPixels, whiteBalance, colorProfile);
       const pixels = decoded.takePixels();
       message = [{ result: { pixels, width: decoded.width, height: decoded.height, fullWidth: decoded.fullWidth, fullHeight: decoded.fullHeight,
         colour: decoded.colour, bounded: decoded.bounded, decodeMs: performance.now() - t, readyMs, memoryMiB: Math.round(module.memoryBytes() / 2 ** 20) } }, [pixels.buffer]];

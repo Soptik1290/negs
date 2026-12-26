@@ -122,6 +122,9 @@ pub enum Effect {
     /// Ask for the light frame (a file dialog), then `choose_flat_field`.
     ChooseLightFrame,
     ClearFlatField,
+    /// Ask for an Adobe DNG Camera Profile (.dcp), then `choose_dcp_profile`.
+    ChooseDcpProfile,
+    ClearDcpProfile,
     Negative(NegativeAction),
     /// The inspector's own preferences (no undo step).
     ToneGraphChannel(&'static str),
@@ -215,6 +218,8 @@ pub fn dispatch(facts: &InspectorFacts, ui: &InspectorUi, id: RowId, action: Row
         (Kind::BalancePrint(..), RowAction::Press(_)) => vec![Effect::BalancePrint],
         (Kind::FlatField, RowAction::Press(0)) => vec![Effect::ChooseLightFrame],
         (Kind::FlatField, RowAction::Press(1)) => vec![Effect::ClearFlatField],
+        (Kind::DcpProfile, RowAction::Press(0)) => vec![Effect::ChooseDcpProfile],
+        (Kind::DcpProfile, RowAction::Press(1)) => vec![Effect::ClearDcpProfile],
         (Kind::Actions(buttons), RowAction::Press(n)) => {
             let action = match buttons.get(n).map(|b| b.0) {
                 Some("Find again") => NegativeAction::FindAgain,

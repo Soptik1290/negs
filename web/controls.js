@@ -29,6 +29,7 @@ export const COLOR_FILTERS = {
 };
 const METERING = ["average", "median", "center_weighted", "partial", "matrix", "multi_zone", "highlight_weighted"];
 export const RAW_WB_MODES = ["as_shot", "daylight", "tungsten", "custom"];
+export const RAW_COLOR_PROFILES = ["default", "natural", "dcp"];
 const DIFFUSION_FILTERS = ["black_pro_mist", "glimmerglass", "pro_mist", "cinebloom"];
 const curves = (at) => [
   slider("Gamma", `${at}.gamma_factor`, 0.5, 2, 0.01),
@@ -61,6 +62,15 @@ export const PREP_SECTIONS = [
     choice("White balance", "io.raw_white_balance.mode", RAW_WB_MODES),
     { ...slider("Temperature (K)", "io.raw_white_balance.temperature", 1667, 25000, 1), when: ["io.raw_white_balance.mode", "custom"] },
     { ...slider("Tint", "io.raw_white_balance.tint", 0.01, 4, 0.01), when: ["io.raw_white_balance.mode", "custom"] },
+  ] },
+  { title: "RAW Colour Profile", tab: "Prep", raw: true, controls: [
+    choice("Colour profile", "io.raw_color_profile.mode", RAW_COLOR_PROFILES),
+    { ...slider("Refinement", "io.raw_color_profile.natural_strength", 0, 1, 0.01), when: ["io.raw_color_profile.mode", "natural"] },
+    { ...slider("Highlight roll-off", "io.raw_color_profile.highlight_rolloff", 0, 1, 0.01), when: ["io.raw_color_profile.mode", "natural"] },
+    { kind: "action", label: "Choose .dcp profile…", action: "chooseDcp", when: ["io.raw_color_profile.mode", "dcp"],
+      help: "Choose an Adobe DNG Camera Profile (.dcp) to apply its matrices, HueSatMap and optional LookTable/tone curve before the film." },
+    { ...toggle("Apply LookTable", "io.raw_color_profile.apply_look_table"), when: ["io.raw_color_profile.mode", "dcp"] },
+    { ...toggle("Apply tone curve", "io.raw_color_profile.apply_tone_curve"), when: ["io.raw_color_profile.mode", "dcp"] },
   ] },
   { title: "Brightness", tab: "Prep", controls: [
     { kind: "match", label: "Match camera brightness", fileLabel: "Match original brightness", tutorial: "match",
@@ -251,6 +261,7 @@ export const TITLES = {
   average: "Average", median: "Median", center_weighted: "Center-Weighted", partial: "Partial",
   matrix: "Matrix", multi_zone: "Multi-Zone", highlight_weighted: "Highlight-Weighted",
   as_shot: "As Shot", daylight: "Daylight", tungsten: "Tungsten (2850 K)", custom: "Custom",
+  default: "Camera default", natural: "Natural Colour", dcp: "DCP profile",
   black_pro_mist: "Black Pro-Mist", glimmerglass: "Glimmerglass", pro_mist: "Pro-Mist", cinebloom: "CineBloom",
   off: "Off", oklch: "OKLCh", oklrab: "OKLrab", cam16ucs: "CAM16-UCS", aces_rgc: "ACES RGC", xy: "xy Chromaticity",
   hanatos2025: "Hanatos 2025", arctic2026beta04: "Arctic 2026 (Beta 04)", mallett2019: "Mallett 2019", athanor2027: "Athanor 2027",

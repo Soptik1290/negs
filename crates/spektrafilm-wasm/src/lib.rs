@@ -561,13 +561,21 @@ impl Engine {
     /// to RAWs only, as spektrafilm-io's loaders apply it; an invalid active
     /// Custom value fails a RAW's load. [`Engine::input_colour`] then says
     /// what the photograph was read as.
-    pub fn load(&self, bytes: &[u8], max_dim: u32, max_pixels: f64, white_balance: Option<String>) -> Result<Vec<u32>, JsError> {
+    pub fn load(
+        &self,
+        bytes: &[u8],
+        max_dim: u32,
+        max_pixels: f64,
+        white_balance: Option<String>,
+        color_profile: Option<String>,
+    ) -> Result<Vec<u32>, JsError> {
         let wb = parse_white_balance(white_balance.as_deref())?;
+        let cp = parse_color_profile(color_profile.as_deref())?;
         // The last photograph goes first, so its memory holds the new one's
         // decode: wasm's memory never shrinks, so its peak is what stays.
         // A failed load leaves none.
         self.forget();
-        let (image, colour, full) = decode_photo(bytes, max_dim, max_pixels, wb)?;
+        let (image, colour, full) = decode_photo(bytes, max_dim, max_pixels, wb, &cp)?;
         let size = vec![image.width, image.height, full.0, full.1];
         self.keep(image, colour);
         Ok(size)
@@ -1197,12 +1205,40 @@ impl Decoded {
     }
 }
 
+/// Register an Adobe DNG Camera Profile (`.dcp`) in memory for RAW decoding.
+#[wasm_bindgen(js_name = registerDcpProfile)]
+pub fn register_dcp_profile(name: &str, bytes: Vec<u8>) -> Result<String, JsError> {
+    spektrafilm_io::register_dcp_bytes(name, &bytes).map_err(js_error)
+}
+
+/// Remove any in-memory `.dcp` profile registered via [`register_dcp_profile`].
+#[wasm_bindgen(js_name = clearDcpProfile)]
+pub fn clear_dcp_profile() {
+    spektrafilm_io::clear_dcp_bytes();
+}
+
+fn parse_color_profile(json: Option<&str>) -> Result<spektrafilm_io::RawColorProfile, JsError> {
+    let Some(text) = json.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(spektrafilm_io::RawColorProfile::default());
+    };
+    let cp: spektrafilm_io::RawColorProfile = serde_json::from_str(text).map_err(|e| js_error(e.into()))?;
+    cp.validate().map_err(js_error)?;
+    Ok(cp)
+}
+
 /// Decode a photograph as [`Engine::load`] does, without an engine,
-/// developing a RAW at `white_balance` as `load` does.
+/// developing a RAW at `white_balance` and optional `color_profile` as `load` does.
 #[wasm_bindgen(js_name = decode)]
-pub fn decode_kept(bytes: &[u8], max_dim: u32, max_pixels: f64, white_balance: Option<String>) -> Result<Decoded, JsError> {
+pub fn decode_kept(
+    bytes: &[u8],
+    max_dim: u32,
+    max_pixels: f64,
+    white_balance: Option<String>,
+    color_profile: Option<String>,
+) -> Result<Decoded, JsError> {
     let wb = parse_white_balance(white_balance.as_deref())?;
-    let (image, colour, (full_width, full_height)) = decode_photo(bytes, max_dim, max_pixels, wb)?;
+    let cp = parse_color_profile(color_profile.as_deref())?;
+    let (image, colour, (full_width, full_height)) = decode_photo(bytes, max_dim, max_pixels, wb, &cp)?;
     let colour = serde_json::to_string(&colour).map_err(|e| js_error(e.into()))?;
     let (width, height) = (image.width, image.height);
     Ok(Decoded { pixels: image.data, width, height, full_width, full_height, colour, bounded: false })
@@ -1212,14 +1248,22 @@ pub fn decode_kept(bytes: &[u8], max_dim: u32, max_pixels: f64, white_balance: O
 /// `force` also selects small Bayer files; neither mode affects rasters or
 /// uncapped desktop loads. Unsupported selected RAWs fail before full RGB.
 #[wasm_bindgen(js_name = decodeBounded)]
-pub fn decode_bounded(bytes: &[u8], max_dim: u32, max_pixels: f64, force: bool, white_balance: Option<String>) -> Result<Decoded, JsError> {
+pub fn decode_bounded(
+    bytes: &[u8],
+    max_dim: u32,
+    max_pixels: f64,
+    force: bool,
+    white_balance: Option<String>,
+    color_profile: Option<String>,
+) -> Result<Decoded, JsError> {
     let wb = parse_white_balance(white_balance.as_deref())?;
+    let cp = parse_color_profile(color_profile.as_deref())?;
     let mode = (max_pixels > 0.0).then_some(if force {
         spektrafilm_io::bounded::Mode::ForceBayer
     } else {
         spektrafilm_io::bounded::Mode::LargeBayer
     });
-    let (image, colour, (full_width, full_height), bounded) = decode_photo_mode(bytes, max_dim, max_pixels, mode, wb)?;
+    let (image, colour, (full_width, full_height), bounded) = decode_photo_mode(bytes, max_dim, max_pixels, mode, wb, &cp)?;
     let colour = serde_json::to_string(&colour).map_err(|e| js_error(e.into()))?;
     Ok(Decoded { width: image.width, height: image.height, pixels: image.data, full_width, full_height, colour, bounded })
 }
@@ -1229,10 +1273,17 @@ pub fn decode_bounded(bytes: &[u8], max_dim: u32, max_pixels: f64, force: bool, 
 /// ~406 MiB with bit-identical pixels) and the standard path for all other
 /// RAWs (including bilinear X-Trans above 30 MP) and rasters.
 #[wasm_bindgen(js_name = decodeAuto)]
-pub fn decode_auto(bytes: &[u8], max_dim: u32, max_pixels: f64, white_balance: Option<String>) -> Result<Decoded, JsError> {
+pub fn decode_auto(
+    bytes: &[u8],
+    max_dim: u32,
+    max_pixels: f64,
+    white_balance: Option<String>,
+    color_profile: Option<String>,
+) -> Result<Decoded, JsError> {
     let wb = parse_white_balance(white_balance.as_deref())?;
+    let cp = parse_color_profile(color_profile.as_deref())?;
     let mode = (max_pixels > 0.0).then_some(spektrafilm_io::bounded::Mode::AutoBayer);
-    let (image, colour, (full_width, full_height), bounded) = decode_photo_mode(bytes, max_dim, max_pixels, mode, wb)?;
+    let (image, colour, (full_width, full_height), bounded) = decode_photo_mode(bytes, max_dim, max_pixels, mode, wb, &cp)?;
     let colour = serde_json::to_string(&colour).map_err(|e| js_error(e.into()))?;
     Ok(Decoded { width: image.width, height: image.height, pixels: image.data, full_width, full_height, colour, bounded })
 }
@@ -1243,8 +1294,9 @@ fn decode_photo(
     max_dim: u32,
     max_pixels: f64,
     wb: spektrafilm_io::RawWhiteBalance,
+    cp: &spektrafilm_io::RawColorProfile,
 ) -> Result<(ImageBuf, spektrafilm_io::InputColour, (u32, u32)), JsError> {
-    let (image, colour, full, _) = decode_photo_mode(bytes, max_dim, max_pixels, None, wb)?;
+    let (image, colour, full, _) = decode_photo_mode(bytes, max_dim, max_pixels, None, wb, cp)?;
     Ok((image, colour, full))
 }
 
@@ -1271,6 +1323,7 @@ fn decode_photo_mode(
     max_pixels: f64,
     mode: Option<spektrafilm_io::bounded::Mode>,
     wb: spektrafilm_io::RawWhiteBalance,
+    cp: &spektrafilm_io::RawColorProfile,
 ) -> Result<(ImageBuf, spektrafilm_io::InputColour, (u32, u32), bool), JsError> {
     // A RAW turns upright after it shrinks: a smaller copy to turn.
     let mut orientation = 1;
@@ -1281,10 +1334,11 @@ fn decode_photo_mode(
             spektrafilm_io::colour::convert(image, &info, &interpretation, png).map_err(js_error)?
         }
         Err(not_an_image) => {
-            // An invalid active Custom WB is the reason, not a damaged image.
+            // An invalid active Custom WB or colour profile is the reason, not a damaged image.
             wb.validate().map_err(js_error)?;
+            cp.validate().map_err(js_error)?;
             if let Some(mode) = mode {
-                let kept = spektrafilm_io::bounded::load_raw_bytes_kept(bytes, wb, max_dim, max_pixels, mode).map_err(js_error)?;
+                let kept = spektrafilm_io::bounded::load_raw_bytes_kept_with_profile(bytes, wb, max_dim, max_pixels, mode, cp).map_err(js_error)?;
                 let (width, height) = kept.full_size;
                 let full = if (5..=8).contains(&kept.orientation) { (height, width) } else { (width, height) };
                 return Ok((kept.image.oriented(kept.orientation), spektrafilm_io::InputColour::raw("rawler"), full, kept.bounded));
@@ -1298,7 +1352,7 @@ fn decode_photo_mode(
                     spektrafilm_io::XTransDemosaic::Markesteijn
                 }
             };
-            let (image, exif) = spektrafilm_io::load_raw_bytes_unoriented_with(bytes, wb, xtrans).map_err(|raw| {
+            let (image, exif) = spektrafilm_io::load_raw_bytes_unoriented_with_profile(bytes, wb, cp, xtrans).map_err(|raw| {
                 let raw = format!("{raw:#}");
                 match raw.split_once("DecoderFailed(\"") {
                     Some((_, reason)) => JsError::new(reason.split('"').next().unwrap_or(&raw)),

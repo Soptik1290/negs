@@ -84,10 +84,11 @@ const SKIPPED: [&str; 3] = ["grain.micro_sublayers", "camera.diffusion_filter", 
 /// management settings (Negs-only switches), the Prep/Post tabs and how a
 /// scanned negative is read (its route and scan light). Every other params value comes from the preset or, where
 /// Python's GUI has no such setting, Negs's default.
-pub const KEPT: [&str; 28] = [
+pub const KEPT: [&str; 29] = [
     "prep",
     "workflow",
     "film_render.convert",
+    "io.raw_color_profile",
     "io.lens_correction",
     "io.input_interpretation",
     "io.input_color_space",

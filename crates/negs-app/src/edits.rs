@@ -71,6 +71,13 @@ pub struct Edit {
 }
 
 pub const WHITE_BALANCE_PATHS: [&str; 3] = ["io.raw_white_balance.mode", "io.raw_white_balance.temperature", "io.raw_white_balance.tint"];
+pub const RAW_COLOR_PROFILE_PATHS: [&str; 5] = [
+    "io.raw_color_profile.mode",
+    "io.raw_color_profile.natural_strength",
+    "io.raw_color_profile.highlight_rolloff",
+    "io.raw_color_profile.apply_look_table",
+    "io.raw_color_profile.apply_tone_curve",
+];
 pub const INPUT_PATHS: [&str; 5] =
     ["io.input_interpretation.mode", "io.input_interpretation.color_space", "io.input_interpretation.linear", "io.input_color_space", "io.input_cctf_decoding"];
 pub const FILM_DEVELOPMENT: &str = "film_render.development_time";
@@ -171,6 +178,7 @@ fn prep_count(facts: &InspectorFacts) -> usize {
     count += state::PREP_TONE.iter().chain(state::PREP_COLOR).chain(state::PREP_DETAIL).filter(|c| control_modified(c, facts)).count();
     if facts.is_raw {
         count += WHITE_BALANCE_PATHS.iter().filter(|p| facts.is_modified(p)).count();
+        count += RAW_COLOR_PROFILE_PATHS.iter().filter(|p| facts.is_modified(p)).count();
         if facts.lens_supported && facts.is_modified(state::LENS_CORRECTION) {
             count += 1;
         }
@@ -223,6 +231,9 @@ pub fn edits(tab: Tab, facts: &InspectorFacts, decimal: char) -> Vec<Edit> {
                 path(&mut out, "White balance", WHITE_BALANCE_PATHS[0], "");
                 path(&mut out, "Temperature (K)", WHITE_BALANCE_PATHS[1], "");
                 path(&mut out, "Tint", WHITE_BALANCE_PATHS[2], "");
+                path(&mut out, "Colour profile", RAW_COLOR_PROFILE_PATHS[0], "");
+                path(&mut out, "Refinement", RAW_COLOR_PROFILE_PATHS[1], "");
+                path(&mut out, "Highlight roll-off", RAW_COLOR_PROFILE_PATHS[2], "");
             }
             if facts.is_negative() {
                 path(&mut out, "Cast removal", crate::negative::CAST_REMOVAL.path(), "");

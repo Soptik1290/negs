@@ -43,6 +43,8 @@ pub enum When {
     /// A RAW whose decode found corrections for its lens.
     LensCorrection,
     CustomWhiteBalance,
+    NaturalColour,
+    DcpProfile,
     Scanning,
     Ratio35,
     LongestSide,
@@ -139,6 +141,8 @@ pub enum Kind {
     Actions(&'static [(&'static str, &'static str)]),
     /// Prep › Flat field: the light frame's name, Choose… and Off (`FlatFieldRow`).
     FlatField,
+    /// Prep › DCP profile: the `.dcp` profile name, Choose… and Off.
+    DcpProfile,
     /// SP-3000-inspired minilab CMYD operator keypad (`lab_scan.keys.*`).
     LabKeypad,
     /// Stepped Soft ↔ Hard control: `(title, param path, low, high)`.
@@ -262,6 +266,12 @@ fn build_rows() -> Vec<Row> {
     add(&mut rows, Kind::Choice("White balance", "io.raw_white_balance.mode", state::WHITE_BALANCE), prep, None, When::Raw);
     add(&mut rows, Kind::Slider(state::WB_TEMPERATURE), prep, None, When::CustomWhiteBalance);
     add(&mut rows, Kind::Slider(state::WB_TINT), prep, None, When::CustomWhiteBalance);
+    add(&mut rows, Kind::Choice("Colour profile", state::RAW_COLOR_PROFILE_MODE, state::RAW_COLOR_PROFILES), prep, None, When::Raw);
+    add(&mut rows, Kind::Slider(state::NATURAL_STRENGTH), prep, None, When::NaturalColour);
+    add(&mut rows, Kind::Slider(state::NATURAL_ROLLOFF), prep, None, When::NaturalColour);
+    add(&mut rows, Kind::DcpProfile, prep, None, When::DcpProfile);
+    add(&mut rows, Kind::Toggle("Apply LookTable", state::DCP_LOOK_TABLE), prep, None, When::DcpProfile);
+    add(&mut rows, Kind::Toggle("Apply tone curve", state::DCP_TONE_CURVE), prep, None, When::DcpProfile);
     // Your negative: the film base, the scan light and the balance.
     add(&mut rows, Kind::Section("Film base"), prep, None, When::Negative);
     add(&mut rows, Kind::Note(Note::NegativeBase), prep, None, When::Note);
@@ -475,6 +485,7 @@ impl Kind {
                 }
             }
             Kind::FlatField => "Flat field",
+            Kind::DcpProfile => "DCP profile",
             Kind::LabKeypad => "Color & density keys",
             Kind::LabStepper(title, ..) => title,
             Kind::ToneGraph => "Tone graph",
@@ -526,6 +537,7 @@ impl Kind {
             Kind::BorderToggle(_, 2) => Some("Adds the border to exported photographs and saved previews."),
             Kind::FilmFormat => Some(crate::help::text(state::FILM_FORMAT.path()).unwrap_or_default()),
             Kind::FlatField => Some(crate::negative::FlatField::HELP),
+            Kind::DcpProfile => Some("Choose an Adobe DNG Camera Profile (.dcp) to apply its matrices, HueSatMap and optional LookTable/tone curve before the film."),
             Kind::BalancePrint(_, help) | Kind::FilterLink(help) => Some(help),
             Kind::PreviewSpace => Some("The preview develops in this colour space, so it shows the colours an export in it can hold. Save and Export use it next, and switch it when you pick another."),
             Kind::SizeMode => Some("Original develops the photograph’s own pixels. Longest side enlarges or reduces it first, so the cropped photograph has that many pixels on its longest side."),

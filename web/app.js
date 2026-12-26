@@ -19,7 +19,7 @@ import { createCropEditor } from "./crop-editor.js";
 import { fetchFailed } from "./engine.js";
 import { DEFAULT_SAMPLE, createSamplePicker } from "./samples.js";
 import { createPresets } from "./preset-ui.js";
-import { RAW_WB_PATH, createSourceQueue, isRawColour, sameWb } from "./raw-wb.js";
+import { RAW_PROFILE_PATH, RAW_WB_PATH, createSourceQueue, isRawColour, sameProfile, sameWb } from "./raw-wb.js";
 import { createTutorial } from "./tutorial.js";
 import { tr, lang } from "./i18n.mjs";
 
@@ -331,8 +331,10 @@ function resetButton(title, b, after) {
 const shownWhen = (when) => !when || (Array.isArray(when) ? get(when[0]) === when[1] : !!get(when));
 
 // Commands the controls' `action` buttons run, with whether each may run now.
+let activeDcp = null; // { name, bytes }
 const actions = {
   balancePrint: { run: balancePrint, busy: () => balancing, busyLabel: "Balancing…", enabled: () => !balancing && !!host && !get("io.scan_film") },
+  chooseDcp: { run: () => $("dcp-file")?.click(), busy: () => false, busyLabel: "Loading…", enabled: () => !!photo?.raw },
 };
 
 // The (i) beside a control: its tooltip in a bubble, on click or tap, since
@@ -1251,11 +1253,18 @@ const keptPixels = () => query.has("kept") ? Number(query.get("kept")) // measur
 // the engine's call (`forgot`) has let the last photograph go.
 const superseded = () => Object.assign(new Error("superseded"), { stale: true });
 const forgot = (e) => { throw Object.assign(e, { forgot: true }); };
-async function loadPhoto(bytes, wb, { stale = () => false } = {}) {
+async function loadPhoto(bytes, wb, { stale = () => false, profile = wantedProfile() } = {}) {
   if (stale()) throw superseded();
   const whiteBalance = JSON.stringify(wb ?? {});
+  const colorProfile = JSON.stringify(profile ?? { mode: "default" });
+  const dcpName = activeDcp?.name ?? "";
+  const dcpBytes = activeDcp?.bytes ?? null;
   const pixels = keptPixels();
-  if (!pixels) return host.call("load", bytes, 0, 0, whiteBalance).catch(forgot);
+  if (!pixels) {
+    if (dcpBytes) await host.call("registerDcpProfile", dcpName, dcpBytes).catch(() => {});
+    else await host.call("clearDcpProfile").catch(() => {});
+    return host.call("load", bytes, 0, 0, whiteBalance, colorProfile).catch(forgot);
+  }
   // Decoded in a worker that then ends, so the engine's memory holds only
   // the copy it keeps, never the decode's peak.
   // Leave the old source/display intact for failed-decode recovery, but do
@@ -1263,7 +1272,7 @@ async function loadPhoto(bytes, wb, { stale = () => false } = {}) {
   await host.call("releaseRenderBuffers");
   if (stale()) throw superseded();
   const t = performance.now();
-  const decoded = await decodeKept(bytes, pixels, whiteBalance);
+  const decoded = await decodeKept(bytes, pixels, whiteBalance, colorProfile, dcpName, dcpBytes);
   if (stale()) throw superseded();
   const size = await host.call("loadDecoded", decoded).catch(forgot);
   console.log(`decoded in a worker in ${decoded.decodeMs.toFixed(0)} ms (ready after ${decoded.readyMs.toFixed(0)} ms), ${decoded.memoryMiB} MiB; kept after ${(performance.now() - t).toFixed(0)} ms; RAW develop: ${decoded.bounded ? "bounded" : "legacy"}`);
@@ -1278,7 +1287,7 @@ function startDecoder(useThreads = threads) {
   worker.postMessage({ threads: useThreads });
   return worker;
 }
-function decodeKeptWith(bytes, maxPixels, whiteBalance, worker) {
+function decodeKeptWith(bytes, maxPixels, whiteBalance, colorProfile, dcpName, dcpBytes, worker) {
   // A panic on one of its rayon threads says so here, as the engine's do;
   // its instance is 0, which no engine is.
   const panics = new BroadcastChannel(`${NS}negs-engine-panic`);
@@ -1286,21 +1295,21 @@ function decodeKeptWith(bytes, maxPixels, whiteBalance, worker) {
     worker.onmessage = ({ data: { result, error } }) => error ? reject(new Error(error)) : resolve(result);
     worker.onerror = (ev) => reject(new Error(ev.message || "the decoder stopped"));
     panics.onmessage = ({ data }) => data.instance === 0 && reject(new Error(`the decoder crashed: ${data.message}`));
-    worker.postMessage({ bytes, maxDim: 0, maxPixels, rawDevelop: query.get("rawDevelop"), whiteBalance });
+    worker.postMessage({ bytes, maxDim: 0, maxPixels, rawDevelop: query.get("rawDevelop"), whiteBalance, colorProfile, dcpName, dcpBytes });
   }).finally(() => {
     panics.close();
     worker.terminate();
   });
 }
-async function decodeKept(bytes, maxPixels, whiteBalance) {
+async function decodeKept(bytes, maxPixels, whiteBalance, colorProfile, dcpName, dcpBytes) {
   try {
-    return await decodeKeptWith(bytes, maxPixels, whiteBalance, startDecoder());
+    return await decodeKeptWith(bytes, maxPixels, whiteBalance, colorProfile, dcpName, dcpBytes, startDecoder());
   } catch (e) {
     // In long-lived Safari tabs, creating another 4 GiB shared WebAssembly.Memory
     // for rayon can fail with Out of memory; retry once without shared memory.
     if (!threads || !/out of memory/i.test(String(e?.message ?? e))) throw e;
     console.warn("Threaded decoder hit Out of memory; retrying single-threaded.");
-    return decodeKeptWith(bytes, maxPixels, whiteBalance, startDecoder(false));
+    return decodeKeptWith(bytes, maxPixels, whiteBalance, colorProfile, dcpName, dcpBytes, startDecoder(false));
   }
 }
 // A diffusion filter's FFT grid, several times the frame, may take this much
@@ -1816,13 +1825,14 @@ function hud(r, interactive) {
 const source = createSourceQueue();
 const sourceOp = (operation) => source.run(operation).finally(() => { if (wanted && !source.busy) pump(); });
 const wantedWb = () => structuredClone(get(RAW_WB_PATH) ?? defaultValue(RAW_WB_PATH) ?? { mode: "as_shot" });
-// What a load says the photograph was read as, and the WB it developed at.
-function developedAs(size, wb) {
+const wantedProfile = () => structuredClone(get(RAW_PROFILE_PATH) ?? defaultValue(RAW_PROFILE_PATH) ?? { mode: "default" });
+// What a load says the photograph was read as, and the WB/profile it developed at.
+function developedAs(size, wb, profile = wantedProfile()) {
   let colour = null;
   try { colour = size.colour ? JSON.parse(size.colour) : null; } catch {}
-  return { colour, raw: isRawColour(colour), wb: structuredClone(wb) };
+  return { colour, raw: isRawColour(colour), wb: structuredClone(wb), profile: structuredClone(profile) };
 }
-const needsDevelop = () => !!photo?.raw && !sameWb(wantedWb(), photo.wb);
+const needsDevelop = () => !!photo?.raw && (!sameWb(wantedWb(), photo.wb) || !sameProfile(wantedProfile(), photo.profile));
 // The engine has the photograph the edit develops: nothing replacing it or
 // about to.
 const sourceCurrent = () => !!photo && !loading && !source.busy && !needsDevelop();
@@ -1845,19 +1855,19 @@ async function redevelop() {
   developing = true;
   try {
     while (photo && !loading && needsDevelop()) {
-      const target = photo, wb = wantedWb(), opening = opens, engine = host;
+      const target = photo, wb = wantedWb(), profile = wantedProfile(), opening = opens, engine = host;
       const current = () => photo === target && opening === opens;
       setBadge("Developing");
       $("busy").classList.add("on");
       try {
         const outcome = await sourceOp(async () => {
-          if (!current() || !sameWb(wb, wantedWb())) return "stale";
+          if (!current() || !sameWb(wb, wantedWb()) || !sameProfile(profile, wantedProfile())) return "stale";
           try {
-            const size = await loadPhoto(target.bytes, wb, { stale: () => !current() || host !== engine || !sameWb(wb, wantedWb()) });
+            const size = await loadPhoto(target.bytes, wb, { profile, stale: () => !current() || host !== engine || !sameWb(wb, wantedWb()) || !sameProfile(profile, wantedProfile()) });
             // The engine has it, even if a newer WB or photograph is wanted
             // by now: that one replaces it next.
             if (!current()) return "stale";
-            Object.assign(target, developedAs(size, wb));
+            Object.assign(target, developedAs(size, wb, profile));
             return "developed";
           } catch (e) {
             if (e.stale) return "stale";
@@ -3308,6 +3318,17 @@ const dialogOpen = () => !!document.querySelector("dialog[open]");
 }
 
 $("crop").addEventListener("click", () => cropSession ? endCrop(true) : beginCrop());
+$("dcp-file")?.addEventListener("change", async () => {
+  const f = $("dcp-file").files?.[0];
+  $("dcp-file").value = "";
+  if (!f) return;
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  activeDcp = { name: f.name.replace(/\.dcp$/i, ""), bytes };
+  const p = wantedProfile();
+  set(RAW_PROFILE_PATH, { ...p, mode: "dcp", dcp_name: activeDcp.name });
+  sync();
+  requestDevelop("settled");
+});
 $("crop-done").addEventListener("click", () => endCrop(true));
 $("crop-cancel").addEventListener("click", () => endCrop(false));
 $("rotate-left").addEventListener("click", () => rotate(-1));
